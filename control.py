@@ -62,14 +62,66 @@ APP_DIR = _app_dir()
 # =============================================================================
 BAUD_RATE = 115200
 
-PULSES_PER_REV = 1600          # TB6600 DIP "Pulse/rev" (200 steps x microstep 8)
-GEAR_RATIO_AZ = 90.0           # azimuth gearbox 1:90
-GEAR_RATIO_EL = 20.0           # elevation gearbox 1:20
+# Telescope models. Each has its own driver setting and gearboxes; choose the
+# model in the settings panel (saved in telescope_config.json).
+#   pulses  : TB6600 DIP "Pulse/rev" (200 steps x microstep)
+#   gear_az : azimuth gearbox 1:gear_az, gear_el : elevation gearbox 1:gear_el
+TELESCOPES = {
+    "BERT 3.5": {"pulses": 1600, "gear_az": 90.0, "gear_el": 20.0},    # 400.0 / 88.9 steps/deg
+    "BERT 3.7": {"pulses": 1600, "gear_az": 112.5, "gear_el": 50.0},   # 500.0 / 222.2 steps/deg
+}
+DEFAULT_TELESCOPE = "BERT 3.5"
+TELESCOPE_FILE = os.path.join(APP_DIR, "telescope_config.json")
+
 AZ_DIR = -1                    # -1: positive azimuth = clockwise (North -> East)
 EL_DIR = -1                    # -1: lower elevation tilts the dish toward the target azimuth
 
-STEPS_PER_DEG_AZ = PULSES_PER_REV * GEAR_RATIO_AZ / 360.0   # 400.0 steps/deg
-STEPS_PER_DEG_EL = PULSES_PER_REV * GEAR_RATIO_EL / 360.0   # 88.9  steps/deg
+# Set by set_telescope() below (module globals read by the Mount at run time).
+TELESCOPE = DEFAULT_TELESCOPE
+PULSES_PER_REV = GEAR_RATIO_AZ = GEAR_RATIO_EL = 0.0
+STEPS_PER_DEG_AZ = STEPS_PER_DEG_EL = 1.0
+
+
+def set_telescope(name):
+    """Select a telescope model: updates pulses/rev, gear ratios and steps/deg."""
+    global TELESCOPE, PULSES_PER_REV, GEAR_RATIO_AZ, GEAR_RATIO_EL
+    global STEPS_PER_DEG_AZ, STEPS_PER_DEG_EL
+    if name not in TELESCOPES:
+        raise ValueError("Unknown telescope %r" % name)
+    t = TELESCOPES[name]
+    TELESCOPE = name
+    PULSES_PER_REV = float(t["pulses"])
+    GEAR_RATIO_AZ = float(t["gear_az"])
+    GEAR_RATIO_EL = float(t["gear_el"])
+    STEPS_PER_DEG_AZ = PULSES_PER_REV * GEAR_RATIO_AZ / 360.0
+    STEPS_PER_DEG_EL = PULSES_PER_REV * GEAR_RATIO_EL / 360.0
+    return name
+
+
+def telescope_summary(name=None):
+    t = TELESCOPES[name or TELESCOPE]
+    return "Az 1:%g, El 1:%g, %d pulse/rev" % (t["gear_az"], t["gear_el"], t["pulses"])
+
+
+def load_telescope():
+    """Read the chosen model from telescope_config.json (default BERT 3.5)."""
+    name = DEFAULT_TELESCOPE
+    try:
+        with open(TELESCOPE_FILE, "r") as fh:
+            name = json.load(fh).get("telescope", DEFAULT_TELESCOPE)
+    except Exception:
+        pass
+    if name not in TELESCOPES:
+        name = DEFAULT_TELESCOPE
+    return set_telescope(name)
+
+
+def save_telescope(name):
+    with open(TELESCOPE_FILE, "w") as fh:
+        json.dump({"telescope": name}, fh)
+
+
+set_telescope(DEFAULT_TELESCOPE)
 
 # ---- Speed ----
 # MAX_SPS = pulse rate limit per motor. Must be <= MAX_SPEED_LIMIT in mount_control.ino.
@@ -93,7 +145,14 @@ DEFAULT_AZ_CENTER = 0.0
 
 EL_MIN, EL_MAX = 0.0, 90.0     # sky elevation limits for go to / tracking
 
-STATE_FILE = os.path.join(APP_DIR, "mount_state.json")
+STATE_FILE = os.path.join(APP_DIR, "mount_state.json")   # BERT 3.5 (older versions too)
+
+
+def state_file():
+    """Last-position file of the selected telescope (each model keeps its own)."""
+    if TELESCOPE == DEFAULT_TELESCOPE:
+        return STATE_FILE
+    return os.path.join(APP_DIR, "mount_state_%s.json" % TELESCOPE.replace(" ", "_"))
 
 # ---- Site ----
 DEFAULT_LAT = -6.2000
@@ -433,10 +492,17 @@ class Mount:
         self._load_state()
 
     # ---- penyimpanan posisi ----
+    def reload_state(self):
+        """After switching telescope model: load that model's last position."""
+        self.zero = [HOME_AZ_M, HOME_EL_M]
+        self.steps = [0, 0]
+        self._saved = None
+        self._load_state()
+
     def _load_state(self):
         try:
             import json
-            with open(STATE_FILE, "r") as fh:
+            with open(state_file(), "r") as fh:
                 st = json.load(fh)
             self.zero = [float(st["az_m"]), float(st["el_m"])]
             self.az_center = DEFAULT_AZ_CENTER   # HOME selalu menghadap Utara
@@ -445,7 +511,7 @@ class Mount:
         except FileNotFoundError:
             self.log("No saved position - mount assumed at HOME (North, zenith)")
         except Exception as e:
-            self.log("Failed to read %s (%s) - mount assumed at HOME" % (STATE_FILE, e))
+            self.log("Failed to read %s (%s) - mount assumed at HOME" % (state_file(), e))
 
     def save_state(self, force=False):
         az_m, el_m = self.position()
@@ -454,7 +520,7 @@ class Mount:
             return
         try:
             import json
-            with open(STATE_FILE, "w") as fh:
+            with open(state_file(), "w") as fh:
                 json.dump({"az_m": st[0], "el_m": st[1], "az_center": st[2]}, fh)
             self._saved = st
         except Exception:

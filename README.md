@@ -57,6 +57,14 @@ Run `build_exe.bat`. It creates `dist\RadioTelescope.exe` and copies `control.py
 
 ## First use
 
+1. **Telescope model**: in the settings panel (☰, top left), choose **BERT 3.5** or **BERT 3.7**. Each model has its own gear ratios and keeps its own last position:
+
+   | Model | Driver (pulse/rev) | Azimuth gearbox | Elevation gearbox | Steps per degree (Az / El) |
+   | --- | --- | --- | --- | --- |
+   | BERT 3.5 | 1600 | 1:90 | 1:20 | 400 / 88.9 |
+   | BERT 3.7 | 1600 | 1:112.5 | 1:50 | 500 / 222.2 |
+
+   Switch only while disconnected. New models are added in `TELESCOPES` in `control.py`.
 1. **Observing site**: on first start, enter latitude, longitude, height and time zone (south latitude and west longitude are negative).
 2. **Connect**: pick the Arduino's COM port (or `SIMULATION`) and press *Connect*.
 3. **Set HOME**: point the dish **North and straight up (zenith)**, open the settings panel (☰, top left) and press *Set HOME*. This defines Az 0°, El 90°.

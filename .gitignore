@@ -9,3 +9,7 @@ __pycache__/
 *.py[cod]
 venv/
 .env
+# Runtime state
+mount_state*.json
+telescope_config.json
+site_config.json

@@ -421,6 +421,8 @@ class App(ctk.CTk):
 
         # core objects (control.py)
         self.site, site_msg, first_run = C.load_site()
+        C.load_telescope()
+        self.log("Telescope: %s (%s)" % (C.TELESCOPE, C.telescope_summary()))
         self.mount = C.Mount(self.log)
         self.tracker = C.Tracker(self.mount, self.log, self.site)
 
@@ -620,8 +622,17 @@ class App(ctk.CTk):
 
     # ---------------------------------------------------------- settings panel
     def _build_side(self, col):
-        f, b = self.section(col, "Observing site")
+        f, b = self.section(col, "Telescope")
         f.pack(fill="x")
+        self.opt_scope = self.option(b, list(C.TELESCOPES), C.TELESCOPE,
+                                     command=self.do_telescope, width=270)
+        self.opt_scope.pack(fill="x")
+        self.lbl_scope = ctk.CTkLabel(b, text=C.telescope_summary(), font=self.F["small"],
+                                      text_color=MUTED, anchor="w")
+        self.lbl_scope.pack(fill="x", pady=(4, 0))
+
+        f, b = self.section(col, "Observing site")
+        f.pack(fill="x", pady=(10, 0))
         self.e_site, self.e_lat, self.e_lon, self.e_h, self.e_tz = self.form(b, [
             ("Site name", self.site.get("name", "")),
             ("Latitude (°)", C.fmt_num(self.site["lat"])),
@@ -647,10 +658,9 @@ class App(ctk.CTk):
         self.e_spd_az, self.e_spd_el = self.form(b, [
             ("Azimuth (°/s)", C.fmt_num(round(self.mount.speed[0], 2))),
             ("Elevation (°/s)", C.fmt_num(round(self.mount.speed[1], 2)))], label_w=110)
-        ctk.CTkLabel(b, text="Max: Az %.1f °/s, El %.1f °/s"
-                     % (C.MAX_SPS / C.STEPS_PER_DEG_AZ, C.MAX_SPS / C.STEPS_PER_DEG_EL),
-                     font=self.F["small"], text_color=MUTED, anchor="w").pack(fill="x",
-                                                                            pady=(4, 0))
+        self.lbl_maxspd = ctk.CTkLabel(b, text=self._max_speed_text(), font=self.F["small"],
+                                       text_color=MUTED, anchor="w")
+        self.lbl_maxspd.pack(fill="x", pady=(4, 0))
         self.button(b, "Apply", self.do_speed).pack(fill="x", pady=(6, 0))
 
         f, b = self.section(col, "Home position")
@@ -904,6 +914,35 @@ class App(ctk.CTk):
         if self._manual_allowed():
             self.mount.move_to(C.HOME_AZ_M, C.HOME_EL_M, sky=False)
             self.log("Moving to HOME")
+
+    @staticmethod
+    def _max_speed_text():
+        return "Max: Az %.1f °/s, El %.1f °/s" % (C.MAX_SPS / C.STEPS_PER_DEG_AZ,
+                                                  C.MAX_SPS / C.STEPS_PER_DEG_EL)
+
+    def do_telescope(self, name):
+        """Switch telescope model (gear ratios, pulses/rev, saved position)."""
+        if name == C.TELESCOPE:
+            return
+        if self.mount.connected or self._connecting:
+            self.opt_scope.set(C.TELESCOPE)
+            self.log("Disconnect the mount before switching telescope")
+            return
+        C.set_telescope(name)
+        self.opt_scope.set(name)
+        try:
+            C.save_telescope(name)
+        except Exception as e:
+            self.log("Failed to save telescope choice: %s" % e)
+        self.mount.reload_state()
+        self.mount.set_speed(*self.mount.speed)
+        for e, v in ((self.e_spd_az, self.mount.speed[0]), (self.e_spd_el, self.mount.speed[1])):
+            e.delete(0, "end")
+            e.insert(0, C.fmt_num(round(v, 2)))
+        self.lbl_scope.configure(text=C.telescope_summary())
+        self.lbl_maxspd.configure(text=self._max_speed_text())
+        self.log("Telescope: %s (%s). Check the position; use Set HOME if unsure."
+                 % (name, C.telescope_summary()))
 
     def do_set_home(self):
         if self.mount.moving or self.tracker.enabled:
